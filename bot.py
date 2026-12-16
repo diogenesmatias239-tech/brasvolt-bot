@@ -1,8 +1,14 @@
 
+import asyncio
 import hashlib
 import logging
 import os
-import asyncio
+import secrets
+from datetime import datetime, timedelta, timezone
+
+from appwrite.client import Client
+from appwrite.id import ID
+from appwrite.services.tables_db import TablesDB
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
@@ -24,49 +30,167 @@ WELCOME = (
 MENU = InlineKeyboardMarkup([
     [
         InlineKeyboardButton("📝 Cadastrar", callback_data="cadastro"),
+        InlineKeyboardButton("🔗 Vincular conta", callback_data="vincular"),
+    ],
+    [
         InlineKeyboardButton("📈 Investir", callback_data="investir"),
-    ],
-    [
         InlineKeyboardButton("📂 Meus investimentos", callback_data="meus_investimentos"),
+    ],
+    [
         InlineKeyboardButton("💹 Rendimentos", callback_data="rendimentos"),
-    ],
-    [
         InlineKeyboardButton("💰 Saldo", callback_data="saldo"),
-        InlineKeyboardButton("🏦 Saque", callback_data="saque"),
     ],
     [
+        InlineKeyboardButton("🏦 Saque", callback_data="saque"),
         InlineKeyboardButton("📋 Planos", callback_data="planos"),
-        InlineKeyboardButton("🤝 Indicar", callback_data="indicar"),
     ],
-    [InlineKeyboardButton("🎧 Atendimento", callback_data="suporte")],
+    [
+        InlineKeyboardButton("🤝 Indicar", callback_data="indicar"),
+        InlineKeyboardButton("🎧 Atendimento", callback_data="suporte"),
+    ],
 ])
 
 RESPONSES = {
-    "cadastro": "📝 CADASTRO\n\nO cadastro ainda está em desenvolvimento. Não envie CPF ou documentos pelo chat.",
-    "investir": "📈 INVESTIR\n\nConsulte as informações oficiais, condições, taxas e riscos antes de qualquer decisão. Este bot não recebe investimentos.",
-    "meus_investimentos": "📂 MEUS INVESTIMENTOS\n\nA consulta individual ainda não está disponível.",
-    "rendimentos": "💹 RENDIMENTOS\n\nNão há rendimentos calculados ou creditados por este bot.",
-    "saldo": "💰 MEU SALDO\n\nA consulta de saldo ainda está em desenvolvimento.",
-    "saque": "🏦 SAQUE\n\nAs solicitações de saque ainda não estão habilitadas. Não envie dados bancários pelo chat.",
-    "planos": "📋 PLANOS\n\nAs condições e documentos dos planos ainda precisam ser publicados e verificados.",
-    "indicar": "🤝 INDICAR\n\nO programa de indicações ainda não está ativo. Nenhuma comissão está disponível neste momento.",
-    "suporte": "🎧 ATENDIMENTO\n\nBem-vindo ao atendimento Brasvolt. O canal de suporte será divulgado em breve.",
+    "cadastro": (
+        "📝 CADASTRO\n\n"
+        "Acesse https://brasvolt-conta.onrender.com para criar sua conta. "
+        "Confirme seu e-mail antes de entrar."
+    ),
+    "investir": (
+        "📈 INVESTIR\n\n"
+        "Consulte as informações oficiais, condições, taxas e riscos. "
+        "Este bot não recebe investimentos."
+    ),
+    "meus_investimentos": (
+        "📂 MEUS INVESTIMENTOS\n\n"
+        "A consulta individual ainda não está disponível."
+    ),
+    "rendimentos": (
+        "💹 RENDIMENTOS\n\n"
+        "Não há rendimentos calculados ou creditados por este bot."
+    ),
+    "saldo": (
+        "💰 MEU SALDO\n\n"
+        "A consulta de saldo ainda está em desenvolvimento."
+    ),
+    "saque": (
+        "🏦 SAQUE\n\n"
+        "As solicitações de saque ainda não estão habilitadas. "
+        "Não envie dados bancários pelo chat."
+    ),
+    "planos": (
+        "📋 PLANOS\n\n"
+        "As condições e documentos dos planos ainda precisam ser publicados."
+    ),
+    "indicar": (
+        "🤝 INDICAR\n\n"
+        "O programa de indicações ainda não está ativo."
+    ),
+    "suporte": (
+        "🎧 ATENDIMENTO\n\n"
+        "O canal de suporte será divulgado em breve."
+    ),
 }
 
 
+def create_appwrite_client():
+    client = Client()
+    client.set_endpoint(os.environ["APPWRITE_ENDPOINT"])
+    client.set_project(os.environ["APPWRITE_PROJECT_ID"])
+    client.set_key(os.environ["APPWRITE_API_KEY"])
+    return client
+
+
+def save_link_code(user, code_hash, expires_at):
+    database_id = os.environ["APPWRITE_DATABASE_ID"]
+    table_id = os.environ["APPWRITE_LINK_TABLE_ID"]
+
+    tables_db = TablesDB(create_appwrite_client())
+
+    return tables_db.create_row(
+        database_id=database_id,
+        table_id=table_id,
+        row_id=ID.unique(),
+        data={
+            "codeHash": code_hash,
+            "telegramUserId": str(user.id),
+            "telegramUsername": (user.username or "")[:64],
+            "expiresAt": expires_at,
+            "used": False,
+        },
+    )
+
+
+async def create_link_code(update, context):
+    user = update.effective_user
+
+    if not user:
+        return
+
+    try:
+        code = secrets.token_hex(4).upper()
+        code_hash = hashlib.sha256(
+            code.encode("utf-8")
+        ).hexdigest()
+
+        expires_at = (
+            datetime.now(timezone.utc) + timedelta(minutes=10)
+        ).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+        await asyncio.to_thread(
+            save_link_code,
+            user,
+            code_hash,
+            expires_at,
+        )
+
+        await update.effective_message.reply_text(
+            "🔗 VINCULAR CONTA BRASVOLT\n\n"
+            "Seu código temporário é:\n\n"
+            f"<code>{code}</code>\n\n"
+            "Entre em https://brasvolt-conta.onrender.com "
+            "e informe esse código na opção de vincular Telegram.\n\n"
+            "O código expira em 10 minutos e só pode ser usado uma vez. "
+            "Não compartilhe com ninguém.",
+            parse_mode="HTML",
+        )
+
+    except Exception:
+        logger.exception("Erro ao gerar código de vinculação.")
+        await update.effective_message.reply_text(
+            "Não foi possível gerar seu código agora. "
+            "Tente novamente mais tarde."
+        )
+
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.effective_message.reply_text(WELCOME, reply_markup=MENU)
+    await update.effective_message.reply_text(
+        WELCOME,
+        reply_markup=MENU,
+    )
 
 
-async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def help_command(update, context):
     await start(update, context)
 
 
-async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def button_handler(update, context):
     query = update.callback_query
     await query.answer()
-    response = RESPONSES.get(query.data, "Opção não reconhecida.")
-    await query.message.reply_text(response, reply_markup=MENU)
+
+    if query.data == "vincular":
+        await create_link_code(update, context)
+        return
+
+    response = RESPONSES.get(
+        query.data,
+        "Opção não reconhecida."
+    )
+
+    await query.message.reply_text(
+        response,
+        reply_markup=MENU,
+    )
 
 
 async def main():
@@ -77,7 +201,7 @@ async def main():
         raise RuntimeError("Configure TELEGRAM_BOT_TOKEN.")
 
     if not external_url:
-        raise RuntimeError("RENDER_EXTERNAL_URL não foi fornecida pelo Render.")
+        raise RuntimeError("RENDER_EXTERNAL_URL não foi fornecida.")
 
     webhook_path = hashlib.sha256(
         ("brasvolt-webhook-" + token).encode()
@@ -96,10 +220,11 @@ async def main():
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CallbackQueryHandler(button_handler))
 
-    logger.info("Iniciando Brasvolt Bot com webhook.")
+    logger.info("Iniciando Brasvolt Bot.")
 
     async with app:
         await app.start()
+
         await app.updater.start_webhook(
             listen="0.0.0.0",
             port=port,
