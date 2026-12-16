@@ -1,5 +1,3 @@
-Arquivo: bot.py
-
 import asyncio
 import hashlib
 import logging
