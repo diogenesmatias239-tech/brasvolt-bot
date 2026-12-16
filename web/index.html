@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -138,6 +139,7 @@
 
     <section id="formArea">
       <h1 id="title">Acesse sua conta</h1>
+
       <p class="sub" id="subtitle">
         Entre com seu e-mail e sua senha.
       </p>
@@ -198,8 +200,8 @@
       <h1>E-mail confirmado!</h1>
 
       <p class="sub">
-        Sua confirmação foi concluída. Agora você pode entrar
-        com seu e-mail e sua senha.
+        Sua confirmação foi concluída. Agora entre com seu e-mail
+        e sua senha para continuar.
       </p>
 
       <button id="backButton">
@@ -211,9 +213,8 @@
       <h1>Vincular Telegram</h1>
 
       <p class="sub">
-        Abra nosso bot no Telegram, escolha a opção
-        <strong>Vincular conta</strong> e gere seu código.
-        Depois, informe os 16 caracteres abaixo.
+        Sua conta foi confirmada. Agora conecte sua conta
+        Brasvolt ao Telegram.
       </p>
 
       <form id="linkForm">
@@ -261,6 +262,22 @@
     const $ = (id) => document.getElementById(id);
 
     let mode = "login";
+
+    const initialParams = new URLSearchParams(
+      window.location.search
+    );
+
+    let signupToken =
+      initialParams.get("signup") ||
+      sessionStorage.getItem("brasvoltSignupToken") ||
+      "";
+
+    if (signupToken) {
+      sessionStorage.setItem(
+        "brasvoltSignupToken",
+        signupToken
+      );
+    }
 
     function message(text) {
       $("message").style.display = "block";
@@ -318,8 +335,15 @@
     });
 
     async function sendVerification() {
+      const verificationUrl =
+        window.location.origin +
+        window.location.pathname +
+        (signupToken
+          ? "?signup=" + encodeURIComponent(signupToken)
+          : "");
+
       await account.createVerification({
-        url: window.location.origin + window.location.pathname
+        url: verificationUrl
       });
     }
 
@@ -332,7 +356,10 @@
         user = null;
       }
 
-      if (user && user.email.toLowerCase() === email.toLowerCase()) {
+      if (
+        user &&
+        user.email.toLowerCase() === email.toLowerCase()
+      ) {
         return user;
       }
 
@@ -348,6 +375,76 @@
       });
 
       return await account.get();
+    }
+
+    async function notifyRegistration() {
+      if (!signupToken) {
+        return;
+      }
+
+      const jwt = await account.createJWT();
+
+      const response = await fetch(
+        API_URL + "/registered",
+        {
+          method: "POST",
+          headers: {
+            "Authorization": "Bearer " + jwt.jwt,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            signupToken: signupToken
+          })
+        }
+      );
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          result.detail ||
+          "Não foi possível atualizar o Telegram."
+        );
+      }
+
+      return result;
+    }
+
+    async function finishLogin(user) {
+      if (!user.emailVerification) {
+        showSection("verification");
+
+        message(
+          "Seu e-mail ainda não foi confirmado. Confira sua caixa de entrada."
+        );
+
+        return;
+      }
+
+      showSection("link");
+
+      if (signupToken) {
+        try {
+          message("Cadastro confirmado! Atualizando seu Telegram...");
+
+          const result = await notifyRegistration();
+
+          message(
+            result.message ||
+            "Cadastro identificado! Agora vincule sua conta pelo Telegram."
+          );
+
+        } catch (error) {
+          message(
+            error.message ||
+            "Não foi possível atualizar o Telegram. Tente novamente."
+          );
+        }
+      } else {
+        message(
+          "Login realizado. Agora informe o código gerado no Telegram."
+        );
+      }
     }
 
     $("accountForm").addEventListener("submit", async (event) => {
@@ -379,13 +476,14 @@
 
           if (!user.emailVerification) {
             await sendVerification();
+
             showSection("verification");
+
             message(
               "Conta criada! Confira sua caixa de entrada e confirme o e-mail."
             );
           } else {
-            showSection("link");
-            message("Conta criada e e-mail já confirmado.");
+            await finishLogin(user);
           }
 
         } else {
@@ -394,15 +492,7 @@
             password
           );
 
-          if (!user.emailVerification) {
-            showSection("verification");
-            message("Seu e-mail ainda não foi confirmado.");
-          } else {
-            showSection("link");
-            message(
-              "Login realizado! Agora informe o código gerado no Telegram."
-            );
-          }
+          await finishLogin(user);
         }
 
       } catch (error) {
@@ -412,6 +502,7 @@
         );
       } finally {
         button.disabled = false;
+
         button.textContent = mode === "register"
           ? "Criar minha conta"
           : "Entrar";
@@ -443,24 +534,36 @@
       try {
         const jwt = await account.createJWT();
 
-        const response = await fetch(API_URL + "/link", {
-          method: "POST",
-          headers: {
-            "Authorization": "Bearer " + jwt.jwt,
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({ code })
-        });
+        const response = await fetch(
+          API_URL + "/link",
+          {
+            method: "POST",
+            headers: {
+              "Authorization": "Bearer " + jwt.jwt,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              code: code
+            })
+          }
+        );
 
         const result = await response.json();
 
         if (!response.ok) {
           throw new Error(
-            result.detail || "Não foi possível vincular a conta."
+            result.detail ||
+            "Não foi possível vincular a conta."
           );
         }
 
         $("linkForm").hidden = true;
+
+        sessionStorage.removeItem(
+          "brasvoltSignupToken"
+        );
+
+        signupToken = "";
 
         message(
           result.message ||
@@ -481,7 +584,9 @@
     $("resendButton").addEventListener("click", async () => {
       try {
         await sendVerification();
+
         message("Novo e-mail de confirmação enviado.");
+
       } catch (error) {
         message(
           error.message ||
@@ -507,18 +612,27 @@
     }
 
     $("logoutButton").addEventListener("click", logout);
-    $("logoutLinkButton").addEventListener("click", logout);
+
+    $("logoutLinkButton").addEventListener(
+      "click",
+      logout
+    );
 
     $("backButton").addEventListener("click", () => {
       showSection("form");
       setMode("login");
+
       $("password").value = "";
 
-      message("Agora entre com sua conta confirmada.");
+      message(
+        "Agora entre com sua conta confirmada."
+      );
     });
 
     async function checkVerificationLink() {
-      const params = new URLSearchParams(window.location.search);
+      const params = new URLSearchParams(
+        window.location.search
+      );
 
       const userId = params.get("userId");
       const secret = params.get("secret");
@@ -532,13 +646,22 @@
             secret
           });
 
+          const cleanUrl =
+            window.location.origin +
+            window.location.pathname +
+            (signupToken
+              ? "?signup=" + encodeURIComponent(signupToken)
+              : "");
+
           window.history.replaceState(
             {},
             document.title,
-            window.location.pathname
+            cleanUrl
           );
 
-          message("E-mail confirmado com sucesso!");
+          message(
+            "E-mail confirmado com sucesso! Agora entre na sua conta."
+          );
 
         } catch (error) {
           message(
