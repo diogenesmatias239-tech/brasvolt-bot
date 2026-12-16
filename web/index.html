@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -61,6 +60,7 @@
       font-weight: bold;
       cursor: pointer;
     }
+    button:disabled { opacity: .6; cursor: wait; }
     button.secondary {
       background: transparent;
       border: 1px solid #39c5e8;
@@ -94,33 +94,26 @@
 <body>
   <main class="card">
     <div class="logo">BRASVOLT</div>
-
     <section id="formArea">
       <h1 id="title">Acesse sua conta</h1>
       <p class="sub" id="subtitle">Entre com seu e-mail e sua senha.</p>
-
       <form id="accountForm">
         <div id="nameField" hidden>
           <label for="name">Nome completo</label>
           <input id="name" type="text" autocomplete="name">
         </div>
-
         <label for="email">E-mail</label>
         <input id="email" type="email" autocomplete="email" required>
-
         <label for="password">Senha</label>
         <input id="password" type="password"
           autocomplete="current-password" minlength="8" required>
-
         <button id="submitButton" type="submit">Entrar</button>
       </form>
-
       <div class="switch">
         <span id="switchText">Ainda não tem conta?</span>
         <a id="switchLink">Cadastre-se</a>
       </div>
     </section>
-
     <section id="verificationArea" hidden>
       <h1>Confirme seu e-mail</h1>
       <p class="sub">
@@ -130,7 +123,6 @@
       <button id="resendButton" class="secondary">Reenviar confirmação</button>
       <button id="logoutButton" class="secondary">Sair</button>
     </section>
-
     <section id="verifiedArea" hidden>
       <h1>E-mail confirmado!</h1>
       <p class="sub">
@@ -139,47 +131,61 @@
       </p>
       <button id="backButton">Ir para o login</button>
     </section>
-
+    <section id="linkArea" hidden>
+      <h1>Vincular Telegram</h1>
+      <p class="sub">
+        Abra nosso bot no Telegram, escolha a opção
+        <strong>Vincular conta</strong> e gere seu código.
+        Depois, informe os 16 caracteres abaixo.
+      </p>
+      <form id="linkForm">
+        <label for="linkCode">Código de vinculação</label>
+        <input
+          id="linkCode"
+          type="text"
+          maxlength="16"
+          minlength="16"
+          autocomplete="one-time-code"
+          autocapitalize="characters"
+          placeholder="EX: A1B2C3D4E5F60789"
+          required
+        >
+        <button id="linkButton" type="submit">Vincular minha conta</button>
+      </form>
+      <button id="logoutLinkButton" class="secondary">Sair da conta</button>
+    </section>
     <div id="message" role="status" aria-live="polite"></div>
-
     <p class="notice">
       A Brasvolt nunca solicita sua senha pelo Telegram.
       Não compartilhe seus dados de acesso.
     </p>
   </main>
-
   <script>
+    const API_URL = "https://brasvolt-api.onrender.com";
     const client = new Appwrite.Client()
       .setEndpoint("https://sfo.cloud.appwrite.io/v1")
       .setProject("6b22c96000241f154a18");
-
     const account = new Appwrite.Account(client);
-
     const $ = (id) => document.getElementById(id);
-
     let mode = "login";
     let currentEmail = "";
-
     function message(text) {
       $("message").style.display = "block";
       $("message").textContent = text;
     }
-
     function clearMessage() {
       $("message").style.display = "none";
       $("message").textContent = "";
     }
-
     function showSection(section) {
       $("formArea").hidden = section !== "form";
       $("verificationArea").hidden = section !== "verification";
       $("verifiedArea").hidden = section !== "verified";
+      $("linkArea").hidden = section !== "link";
     }
-
     function setMode(newMode) {
       mode = newMode;
       clearMessage();
-
       const registering = mode === "register";
       $("title").textContent = registering ? "Criar conta" : "Acesse sua conta";
       $("subtitle").textContent = registering
@@ -196,55 +202,46 @@
       $("switchLink").textContent = registering
         ? "Entrar" : "Cadastre-se";
     }
-
     $("switchLink").addEventListener("click", () => {
       setMode(mode === "login" ? "register" : "login");
     });
-
     async function sendVerification() {
       await account.createVerification({
         url: window.location.origin + window.location.pathname
       });
     }
-
     $("accountForm").addEventListener("submit", async (event) => {
       event.preventDefault();
       clearMessage();
-
       const email = $("email").value.trim().toLowerCase();
       const password = $("password").value;
       const button = $("submitButton");
-
       button.disabled = true;
       button.textContent = "Aguarde...";
-
       try {
         if (mode === "register") {
           const name = $("name").value.trim();
-
           await account.create({
             userId: Appwrite.ID.unique(),
             name,
             email,
             password
           });
-
           await account.createEmailPasswordSession({ email, password });
           currentEmail = email;
           await sendVerification();
-
           showSection("verification");
           message("Conta criada! Confira sua caixa de entrada e confirme o e-mail.");
         } else {
           await account.createEmailPasswordSession({ email, password });
           const user = await account.get();
           currentEmail = user.email;
-
           if (!user.emailVerification) {
             showSection("verification");
             message("Seu e-mail ainda não foi confirmado.");
           } else {
-            message("Login realizado. A próxima etapa será conectar sua conta ao Telegram.");
+            showSection("link");
+            message("Login realizado! Agora informe o código gerado no Telegram.");
           }
         }
       } catch (error) {
@@ -255,7 +252,44 @@
           ? "Criar minha conta" : "Entrar";
       }
     });
-
+    $("linkCode").addEventListener("input", () => {
+      $("linkCode").value = $("linkCode").value
+        .toUpperCase().replace(/[^A-F0-9]/g, "").slice(0, 16);
+    });
+    $("linkForm").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      clearMessage();
+      const code = $("linkCode").value.trim().toUpperCase();
+      const button = $("linkButton");
+      if (!/^[A-F0-9]{16}$/.test(code)) {
+        message("Digite um código válido de 16 caracteres.");
+        return;
+      }
+      button.disabled = true;
+      button.textContent = "Validando código...";
+      try {
+        const jwt = await account.createJWT();
+        const response = await fetch(API_URL + "/link", {
+          method: "POST",
+          headers: {
+            "Authorization": "Bearer " + jwt.jwt,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ code })
+        });
+        const result = await response.json();
+        if (!response.ok) {
+          throw new Error(result.detail || "Não foi possível vincular a conta.");
+        }
+        $("linkForm").hidden = true;
+        message(result.message || "Conta vinculada com sucesso!");
+      } catch (error) {
+        message(error.message || "Erro de conexão. Tente novamente.");
+      } finally {
+        button.disabled = false;
+        button.textContent = "Vincular minha conta";
+      }
+    });
     $("resendButton").addEventListener("click", async () => {
       try {
         await sendVerification();
@@ -264,28 +298,28 @@
         message(error.message || "Não foi possível reenviar o e-mail.");
       }
     });
-
-    $("logoutButton").addEventListener("click", async () => {
+    async function logout() {
       try {
         await account.deleteSession({ sessionId: "current" });
       } catch (_) {}
+      $("linkForm").hidden = false;
+      $("linkCode").value = "";
       showSection("form");
       setMode("login");
       message("Você saiu da conta.");
-    });
-
+    }
+    $("logoutButton").addEventListener("click", logout);
+    $("logoutLinkButton").addEventListener("click", logout);
     $("backButton").addEventListener("click", () => {
       showSection("form");
       setMode("login");
       $("password").value = "";
       message("Agora entre com sua conta confirmada.");
     });
-
     async function checkVerificationLink() {
       const params = new URLSearchParams(window.location.search);
       const userId = params.get("userId");
       const secret = params.get("secret");
-
       if (userId && secret) {
         showSection("verified");
         try {
@@ -297,7 +331,6 @@
         }
       }
     }
-
     checkVerificationLink();
   </script>
 </body>
