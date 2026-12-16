@@ -25,8 +25,10 @@ from telegram.ext import (
     ContextTypes,
 )
 
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
 
 SITE_URL = "https://brasvolt-conta.onrender.com"
 DATABASE_ID = os.environ["APPWRITE_DATABASE_ID"]
@@ -68,26 +70,10 @@ MENU_TEXT = (
 )
 
 
-FIRST_VISIT_MENU = InlineKeyboardMarkup([
-    [
-        InlineKeyboardButton(
-            "📝 Cadastrar",
-            url=SITE_URL
-        )
-    ],
-    [
-        InlineKeyboardButton(
-            "💬 Atendimento",
-            callback_data="suporte"
-        )
-    ],
-])
-
-
 LINK_MENU = InlineKeyboardMarkup([
     [
         InlineKeyboardButton(
-            "🔗 Gerar código de vinculação",
+            "🔗 Vincular conta",
             callback_data="vincular"
         )
     ],
@@ -189,10 +175,12 @@ def row_to_dict(row):
         raw = {}
 
     data = raw.get("data")
+
     if not isinstance(data, dict):
         data = raw
 
     row_id = raw.get("$id") or raw.get("id")
+
     return row_id, data
 
 
@@ -242,6 +230,21 @@ def create_welcome_record(user, message_id, chat_id, signup_token):
     )
 
 
+def update_message_reference(row_id, chat_id, message_id):
+    tables = TablesDB(create_appwrite_client())
+
+    return tables.update_row(
+        database_id=DATABASE_ID,
+        table_id=WELCOME_TABLE_ID,
+        row_id=row_id,
+        data={
+            "chatId": str(chat_id),
+            "messageId": int(message_id),
+            "updatedAt": now_iso(),
+        },
+    )
+
+
 def save_link_code(user, code_hash, expires_at):
     tables = TablesDB(create_appwrite_client())
 
@@ -257,6 +260,50 @@ def save_link_code(user, code_hash, expires_at):
             "used": False,
         },
     )
+
+
+async def edit_saved_message(
+    bot,
+    row_id,
+    chat_id,
+    message_id,
+    text,
+    keyboard,
+):
+    try:
+        await bot.edit_message_text(
+            chat_id=int(chat_id),
+            message_id=int(message_id),
+            text=text,
+            reply_markup=keyboard,
+        )
+        return True
+
+    except Exception as error:
+        if "message is not modified" in str(error).lower():
+            return True
+
+        logger.warning(
+            "Não foi possível editar a mensagem anterior: %s",
+            error,
+        )
+
+    # Se a mensagem antiga não existir mais, cria uma nova
+    # e atualiza a referência salva no Appwrite.
+    sent = await bot.send_message(
+        chat_id=int(chat_id),
+        text=text,
+        reply_markup=keyboard,
+    )
+
+    await asyncio.to_thread(
+        update_message_reference,
+        row_id,
+        sent.chat_id,
+        sent.message_id,
+    )
+
+    return True
 
 
 async def create_link_code(query):
@@ -280,6 +327,8 @@ async def create_link_code(query):
             expires_at,
         )
 
+        # A mesma mensagem passa a mostrar o código.
+        # O botão desaparece enquanto o código é exibido.
         await query.message.edit_text(
             "🔗 CÓDIGO DE VINCULAÇÃO\n\n"
             "Use este código no site Brasvolt:\n\n"
@@ -294,7 +343,7 @@ async def create_link_code(query):
 
         await query.message.reply_text(
             "Não foi possível gerar seu código agora. "
-            "Tente novamente mais tarde."
+            "Envie /start para tentar novamente."
         )
 
 
@@ -311,6 +360,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             user.id,
         )
 
+        # PRIMEIRA ENTRADA
         if not record_id:
             signup_token = secrets.token_urlsafe(32)
 
@@ -318,24 +368,24 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 SITE_URL + "/?signup=" + signup_token
             )
 
-            keyboard = InlineKeyboardMarkup([
+            first_menu = InlineKeyboardMarkup([
                 [
                     InlineKeyboardButton(
                         "📝 Cadastrar",
-                        url=signup_url
+                        url=signup_url,
                     )
                 ],
                 [
                     InlineKeyboardButton(
                         "💬 Atendimento",
-                        callback_data="suporte"
+                        callback_data="suporte",
                     )
                 ],
             ])
 
             sent = await message.reply_text(
                 WELCOME,
-                reply_markup=keyboard,
+                reply_markup=first_menu,
             )
 
             await asyncio.to_thread(
@@ -348,27 +398,43 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
         status = data.get("status", "welcome")
-
         chat_id = data.get("chatId")
         message_id = data.get("messageId")
 
-        if status == "linked":
-            await message.reply_text(
-                MENU_TEXT,
-                reply_markup=MENU,
-            )
+        # SE AINDA ESTÁ NA ETAPA DE BOAS-VINDAS,
+        # NÃO CRIA OUTRA MENSAGEM.
+        if status == "welcome":
             return
 
+        # CADASTRO CONCLUÍDO: MOSTRA SOMENTE VINCULAR CONTA.
         if status == "awaiting_link":
-            await message.reply_text(
-                LINK_MESSAGE,
-                reply_markup=LINK_MENU,
-            )
+            if chat_id and message_id:
+                await edit_saved_message(
+                    context.bot,
+                    record_id,
+                    chat_id,
+                    message_id,
+                    LINK_MESSAGE,
+                    LINK_MENU,
+                )
+            return
+
+        # CONTA VINCULADA: MOSTRA SOMENTE O MENU PRINCIPAL.
+        if status == "linked":
+            if chat_id and message_id:
+                await edit_saved_message(
+                    context.bot,
+                    record_id,
+                    chat_id,
+                    message_id,
+                    MENU_TEXT,
+                    MENU,
+                )
             return
 
         await message.reply_text(
-            WELCOME,
-            reply_markup=FIRST_VISIT_MENU,
+            "Não foi possível identificar a etapa da sua conta. "
+            "Entre em contato com o atendimento."
         )
 
     except Exception:
@@ -382,7 +448,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def reset_command(
     update: Update,
-    context: ContextTypes.DEFAULT_TYPE
+    context: ContextTypes.DEFAULT_TYPE,
 ):
     user = update.effective_user
 
@@ -435,7 +501,7 @@ async def help_command(update, context):
 
 async def button_handler(
     update: Update,
-    context: ContextTypes.DEFAULT_TYPE
+    context: ContextTypes.DEFAULT_TYPE,
 ):
     query = update.callback_query
     await query.answer()
@@ -446,13 +512,10 @@ async def button_handler(
 
     response = RESPONSES.get(
         query.data,
-        "Opção não reconhecida."
+        "Opção não reconhecida.",
     )
 
-    await query.message.reply_text(
-        response,
-        reply_markup=MENU,
-    )
+    await query.message.reply_text(response)
 
 
 async def main():
@@ -474,10 +537,14 @@ async def main():
         raise RuntimeError("Configure TELEGRAM_BOT_TOKEN.")
 
     if any(char.isspace() for char in token):
-        raise RuntimeError("O token contém espaços ou caracteres inválidos.")
+        raise RuntimeError(
+            "O token contém espaços ou caracteres inválidos."
+        )
 
     if not external_url:
-        raise RuntimeError("RENDER_EXTERNAL_URL não foi fornecida.")
+        raise RuntimeError(
+            "RENDER_EXTERNAL_URL não foi fornecida."
+        )
 
     webhook_path = hashlib.sha256(
         ("brasvolt-webhook-" + token).encode()
@@ -521,7 +588,8 @@ async def main():
             break
         except NetworkError:
             logger.exception(
-                "Falha de conexão com Telegram. Nova tentativa em 10 segundos."
+                "Falha de conexão com Telegram. "
+                "Nova tentativa em 10 segundos."
             )
             await asyncio.sleep(10)
 
