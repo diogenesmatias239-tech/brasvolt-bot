@@ -11,6 +11,8 @@ from appwrite.id import ID
 from appwrite.services.tables_db import TablesDB
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.error import NetworkError
+from telegram.request import HTTPXRequest
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -214,7 +216,20 @@ async def main():
     port = int(os.getenv("PORT", "10000"))
     webhook_url = f"{external_url.rstrip('/')}/{webhook_path}"
 
-    app = Application.builder().token(token).build()
+    telegram_request = HTTPXRequest(
+        connection_pool_size=8,
+        connect_timeout=60,
+        read_timeout=60,
+        write_timeout=60,
+        pool_timeout=60,
+    )
+
+    app = (
+        Application.builder()
+        .token(token)
+        .request(telegram_request)
+        .build()
+    )
 
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", help_command))
@@ -222,7 +237,18 @@ async def main():
 
     logger.info("Iniciando Brasvolt Bot.")
 
-    async with app:
+    while True:
+        try:
+            await app.initialize()
+            break
+        except NetworkError:
+            logger.exception(
+                "Falha de conexão com Telegram. "
+                "Nova tentativa em 10 segundos."
+            )
+            await asyncio.sleep(10)
+
+    try:
         await app.start()
 
         await app.updater.start_webhook(
@@ -234,11 +260,17 @@ async def main():
             allowed_updates=Update.ALL_TYPES,
         )
 
-        try:
-            await asyncio.Event().wait()
-        finally:
+        logger.info("Webhook do Brasvolt Bot iniciado.")
+        await asyncio.Event().wait()
+
+    finally:
+        if app.updater.running:
             await app.updater.stop()
+
+        if app.running:
             await app.stop()
+
+        await app.shutdown()
 
 
 if __name__ == "__main__":
