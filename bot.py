@@ -130,7 +130,8 @@ def has_received_welcome(telegram_user_id):
         ],
     )
 
-    return len(result.get("rows", [])) > 0
+    # Correção: list_rows retorna RowList, não um dicionário.
+    return len(result.rows) > 0
 
 
 def mark_welcome_sent(user):
@@ -268,7 +269,6 @@ async def button_handler(update, context):
 
 
 async def main():
-    # Corrige quebras de linha acidentais no token.
     token = (
         os.getenv("TELEGRAM_BOT_TOKEN", "")
         .replace("\r", "")
