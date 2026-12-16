@@ -120,6 +120,7 @@ def create_appwrite_client():
 
 def has_received_welcome(telegram_user_id):
     tables_db = TablesDB(create_appwrite_client())
+
     result = tables_db.list_rows(
         database_id=os.environ["APPWRITE_DATABASE_ID"],
         table_id=os.environ["APPWRITE_WELCOME_TABLE_ID"],
@@ -128,11 +129,13 @@ def has_received_welcome(telegram_user_id):
             Query.limit(1),
         ],
     )
+
     return len(result.get("rows", [])) > 0
 
 
 def mark_welcome_sent(user):
     tables_db = TablesDB(create_appwrite_client())
+
     return tables_db.create_row(
         database_id=os.environ["APPWRITE_DATABASE_ID"],
         table_id=os.environ["APPWRITE_WELCOME_TABLE_ID"],
@@ -148,6 +151,7 @@ def mark_welcome_sent(user):
 
 def save_link_code(user, code_hash, expires_at):
     tables_db = TablesDB(create_appwrite_client())
+
     return tables_db.create_row(
         database_id=os.environ["APPWRITE_DATABASE_ID"],
         table_id=os.environ["APPWRITE_LINK_TABLE_ID"],
@@ -164,17 +168,24 @@ def save_link_code(user, code_hash, expires_at):
 
 async def create_link_code(update, context):
     user = update.effective_user
+
     if not user:
         return
 
     try:
         code = secrets.token_hex(4).upper()
         code_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()
+
         expires_at = (
             datetime.now(timezone.utc) + timedelta(minutes=10)
         ).isoformat(timespec="seconds").replace("+00:00", "Z")
 
-        await asyncio.to_thread(save_link_code, user, code_hash, expires_at)
+        await asyncio.to_thread(
+            save_link_code,
+            user,
+            code_hash,
+            expires_at,
+        )
 
         await update.effective_message.reply_text(
             "🔗 VINCULAR CONTA BRASVOLT\n\n"
@@ -186,25 +197,31 @@ async def create_link_code(update, context):
             "Não compartilhe com ninguém.",
             parse_mode="HTML",
         )
+
     except Exception:
         logger.exception("Erro ao gerar código de vinculação.")
+
         await update.effective_message.reply_text(
-            "Não foi possível gerar seu código agora. Tente novamente mais tarde."
+            "Não foi possível gerar seu código agora. "
+            "Tente novamente mais tarde."
         )
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
+
     if not user:
         return
 
     try:
         already_seen = await asyncio.to_thread(
-            has_received_welcome, user.id
+            has_received_welcome,
+            user.id,
         )
 
         if not already_seen:
             await asyncio.to_thread(mark_welcome_sent, user)
+
             await update.effective_message.reply_text(
                 WELCOME,
                 reply_markup=FIRST_VISIT_MENU,
@@ -220,6 +237,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         logger.exception(
             "Não foi possível consultar/salvar a primeira visita."
         )
+
         await update.effective_message.reply_text(
             "Estamos com uma dificuldade temporária para abrir seu menu. "
             "Tente novamente em alguns instantes."
@@ -250,11 +268,29 @@ async def button_handler(update, context):
 
 
 async def main():
-    token = os.getenv("TELEGRAM_BOT_TOKEN")
-    external_url = os.getenv("RENDER_EXTERNAL_URL")
+    # Corrige quebras de linha acidentais no token.
+    token = (
+        os.getenv("TELEGRAM_BOT_TOKEN", "")
+        .replace("\r", "")
+        .replace("\n", "")
+        .strip()
+    )
+
+    external_url = (
+        os.getenv("RENDER_EXTERNAL_URL", "")
+        .replace("\r", "")
+        .replace("\n", "")
+        .strip()
+    )
 
     if not token:
         raise RuntimeError("Configure TELEGRAM_BOT_TOKEN.")
+
+    if any(char.isspace() for char in token):
+        raise RuntimeError(
+            "O token do Telegram contém espaços ou caracteres inválidos. "
+            "Confira a variável no Render."
+        )
 
     if not external_url:
         raise RuntimeError("RENDER_EXTERNAL_URL não foi fornecida.")
@@ -271,7 +307,10 @@ async def main():
     ).hexdigest()[:40]
 
     port = int(os.getenv("PORT", "10000"))
-    webhook_url = f"{external_url.rstrip('/')}/{webhook_path}"
+
+    webhook_url = (
+        f"{external_url.rstrip('/')}/{webhook_path}"
+    )
 
     telegram_request = HTTPXRequest(
         connection_pool_size=8,
@@ -298,9 +337,11 @@ async def main():
         try:
             await app.initialize()
             break
+
         except NetworkError:
             logger.exception(
-                "Falha de conexão com Telegram. Nova tentativa em 10 segundos."
+                "Falha de conexão com Telegram. "
+                "Nova tentativa em 10 segundos."
             )
             await asyncio.sleep(10)
 
@@ -317,6 +358,7 @@ async def main():
         )
 
         logger.info("Webhook do Brasvolt Bot iniciado.")
+
         await asyncio.Event().wait()
 
     finally:
