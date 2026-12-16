@@ -1,2 +1,2 @@
-
 python-telegram-bot[webhooks]==21.10
+appwrite==29.0.0
