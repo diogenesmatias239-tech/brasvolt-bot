@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 from appwrite.client import Client
 from appwrite.id import ID
+from appwrite.query import Query
 from appwrite.services.tables_db import TablesDB
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -23,15 +24,34 @@ from telegram.ext import (
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+SITE_URL = "https://brasvolt-conta.onrender.com"
+
 WELCOME = (
-    "Bem-vindo à Brasvolt!\n\n"
-    "Escolha uma opção no menu abaixo.\n\n"
-    "Esta versão é informativa e ainda não realiza operações financeiras."
+    "🌐 BEM-VINDO À BRASVOLT! 🚀\n\n"
+    "Somos um grupo que apresenta oportunidades relacionadas ao setor "
+    "de veículos elétricos, incluindo projetos envolvendo lotes de veículos "
+    "da BYD, e informações sobre o mercado financeiro internacional.\n\n"
+    "📈 MERCADO DA TURQUIA\n"
+    "A proposta apresentada pela Brasvolt menciona uma taxa de 43,83% ao mês. "
+    "Esse percentual precisa ter fonte, período e condições confirmados; "
+    "não representa rendimento garantido. Taxas de referência não são, por si "
+    "só, retorno ao investidor. A tributação depende da situação e da legislação aplicável.\n\n"
+    "🤝 PROGRAMA DE INDICAÇÕES\n"
+    "A proposta divulgada prevê R$ 100 por indicação válida e comissão de "
+    "30% sobre os lucros efetivamente apurados pela pessoa indicada, "
+    "sujeitos a regulamento, critérios de elegibilidade e confirmação das condições.\n\n"
+    "Nosso compromisso é apresentar informações, condições e riscos com "
+    "clareza antes de qualquer decisão. Investimentos envolvem riscos."
 )
+
+FIRST_VISIT_MENU = InlineKeyboardMarkup([
+    [InlineKeyboardButton("📝 Cadastrar", url=SITE_URL)],
+    [InlineKeyboardButton("💬 Atendimento", callback_data="suporte")],
+])
 
 MENU = InlineKeyboardMarkup([
     [
-        InlineKeyboardButton("📝 Cadastrar", callback_data="cadastro"),
+        InlineKeyboardButton("📝 Cadastrar", url=SITE_URL),
         InlineKeyboardButton("🔗 Vincular conta", callback_data="vincular"),
     ],
     [
@@ -53,11 +73,6 @@ MENU = InlineKeyboardMarkup([
 ])
 
 RESPONSES = {
-    "cadastro": (
-        "📝 CADASTRO\n\n"
-        "Acesse https://brasvolt-conta.onrender.com para criar sua conta. "
-        "Confirme seu e-mail antes de entrar."
-    ),
     "investir": (
         "📈 INVESTIR\n\n"
         "Consulte as informações oficiais, condições, taxas e riscos. "
@@ -86,7 +101,7 @@ RESPONSES = {
     ),
     "indicar": (
         "🤝 INDICAR\n\n"
-        "O programa de indicações ainda não está ativo."
+        "O programa de indicações ainda depende da publicação de seu regulamento."
     ),
     "suporte": (
         "🎧 ATENDIMENTO\n\n"
@@ -103,15 +118,39 @@ def create_appwrite_client():
     return client
 
 
-def save_link_code(user, code_hash, expires_at):
-    database_id = os.environ["APPWRITE_DATABASE_ID"]
-    table_id = os.environ["APPWRITE_LINK_TABLE_ID"]
-
+def has_received_welcome(telegram_user_id):
     tables_db = TablesDB(create_appwrite_client())
+    result = tables_db.list_rows(
+        database_id=os.environ["APPWRITE_DATABASE_ID"],
+        table_id=os.environ["APPWRITE_WELCOME_TABLE_ID"],
+        queries=[
+            Query.equal("telegramUserId", str(telegram_user_id)),
+            Query.limit(1),
+        ],
+    )
+    return len(result.get("rows", [])) > 0
 
+
+def mark_welcome_sent(user):
+    tables_db = TablesDB(create_appwrite_client())
     return tables_db.create_row(
-        database_id=database_id,
-        table_id=table_id,
+        database_id=os.environ["APPWRITE_DATABASE_ID"],
+        table_id=os.environ["APPWRITE_WELCOME_TABLE_ID"],
+        row_id=ID.unique(),
+        data={
+            "telegramUserId": str(user.id),
+            "createdAt": datetime.now(timezone.utc).isoformat(
+                timespec="seconds"
+            ).replace("+00:00", "Z"),
+        },
+    )
+
+
+def save_link_code(user, code_hash, expires_at):
+    tables_db = TablesDB(create_appwrite_client())
+    return tables_db.create_row(
+        database_id=os.environ["APPWRITE_DATABASE_ID"],
+        table_id=os.environ["APPWRITE_LINK_TABLE_ID"],
         row_id=ID.unique(),
         data={
             "codeHash": code_hash,
@@ -125,51 +164,66 @@ def save_link_code(user, code_hash, expires_at):
 
 async def create_link_code(update, context):
     user = update.effective_user
-
     if not user:
         return
 
     try:
         code = secrets.token_hex(4).upper()
-        code_hash = hashlib.sha256(
-            code.encode("utf-8")
-        ).hexdigest()
-
+        code_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()
         expires_at = (
             datetime.now(timezone.utc) + timedelta(minutes=10)
         ).isoformat(timespec="seconds").replace("+00:00", "Z")
 
-        await asyncio.to_thread(
-            save_link_code,
-            user,
-            code_hash,
-            expires_at,
-        )
+        await asyncio.to_thread(save_link_code, user, code_hash, expires_at)
 
         await update.effective_message.reply_text(
             "🔗 VINCULAR CONTA BRASVOLT\n\n"
             "Seu código temporário é:\n\n"
             f"<code>{code}</code>\n\n"
-            "Entre em https://brasvolt-conta.onrender.com "
-            "e informe esse código na opção de vincular Telegram.\n\n"
+            f"Entre em {SITE_URL} e informe esse código na opção de "
+            "vincular Telegram.\n\n"
             "O código expira em 10 minutos e só pode ser usado uma vez. "
             "Não compartilhe com ninguém.",
             parse_mode="HTML",
         )
-
     except Exception:
         logger.exception("Erro ao gerar código de vinculação.")
         await update.effective_message.reply_text(
-            "Não foi possível gerar seu código agora. "
-            "Tente novamente mais tarde."
+            "Não foi possível gerar seu código agora. Tente novamente mais tarde."
         )
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.effective_message.reply_text(
-        WELCOME,
-        reply_markup=MENU,
-    )
+    user = update.effective_user
+    if not user:
+        return
+
+    try:
+        already_seen = await asyncio.to_thread(
+            has_received_welcome, user.id
+        )
+
+        if not already_seen:
+            await asyncio.to_thread(mark_welcome_sent, user)
+            await update.effective_message.reply_text(
+                WELCOME,
+                reply_markup=FIRST_VISIT_MENU,
+            )
+            return
+
+        await update.effective_message.reply_text(
+            "Bem-vindo de volta à Brasvolt! Escolha uma opção:",
+            reply_markup=MENU,
+        )
+
+    except Exception:
+        logger.exception(
+            "Não foi possível consultar/salvar a primeira visita."
+        )
+        await update.effective_message.reply_text(
+            "Estamos com uma dificuldade temporária para abrir seu menu. "
+            "Tente novamente em alguns instantes."
+        )
 
 
 async def help_command(update, context):
@@ -204,6 +258,9 @@ async def main():
 
     if not external_url:
         raise RuntimeError("RENDER_EXTERNAL_URL não foi fornecida.")
+
+    if not os.getenv("APPWRITE_WELCOME_TABLE_ID"):
+        raise RuntimeError("Configure APPWRITE_WELCOME_TABLE_ID.")
 
     webhook_path = hashlib.sha256(
         ("brasvolt-webhook-" + token).encode()
@@ -243,8 +300,7 @@ async def main():
             break
         except NetworkError:
             logger.exception(
-                "Falha de conexão com Telegram. "
-                "Nova tentativa em 10 segundos."
+                "Falha de conexão com Telegram. Nova tentativa em 10 segundos."
             )
             await asyncio.sleep(10)
 
