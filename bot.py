@@ -185,7 +185,7 @@ async def create_link_code(update, context):
     if not user:
         return
     try:
-        code = secrets.token_hex(4).upper()
+        code = secrets.token_hex(8).upper()
         code_hash = hashlib.sha256(
             code.encode("utf-8")
         ).hexdigest()
