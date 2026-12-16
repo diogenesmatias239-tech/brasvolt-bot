@@ -2,6 +2,7 @@
 import hashlib
 import logging
 import os
+import asyncio
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
@@ -17,8 +18,7 @@ logger = logging.getLogger(__name__)
 WELCOME = (
     "Bem-vindo à Brasvolt!\n\n"
     "Escolha uma opção no menu abaixo.\n\n"
-    "Esta versão é informativa e ainda não realiza "
-    "operações financeiras."
+    "Esta versão é informativa e ainda não realiza operações financeiras."
 )
 
 MENU = InlineKeyboardMarkup([
@@ -69,7 +69,7 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await query.message.reply_text(response, reply_markup=MENU)
 
 
-def main():
+async def main():
     token = os.getenv("TELEGRAM_BOT_TOKEN")
     external_url = os.getenv("RENDER_EXTERNAL_URL")
 
@@ -91,21 +91,30 @@ def main():
     webhook_url = f"{external_url.rstrip('/')}/{webhook_path}"
 
     app = Application.builder().token(token).build()
+
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CallbackQueryHandler(button_handler))
 
     logger.info("Iniciando Brasvolt Bot com webhook.")
 
-    app.run_webhook(
-        listen="0.0.0.0",
-        port=port,
-        url_path=webhook_path,
-        webhook_url=webhook_url,
-        secret_token=webhook_secret,
-        allowed_updates=Update.ALL_TYPES,
-    )
+    async with app:
+        await app.start()
+        await app.updater.start_webhook(
+            listen="0.0.0.0",
+            port=port,
+            url_path=webhook_path,
+            webhook_url=webhook_url,
+            secret_token=webhook_secret,
+            allowed_updates=Update.ALL_TYPES,
+        )
+
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await app.updater.stop()
+            await app.stop()
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())
