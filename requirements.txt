@@ -1,2 +1,5 @@
+
 python-telegram-bot[webhooks]==21.10
 appwrite==29.0.0
+fastapi==0.115.12
+uvicorn[standard]==0.34.0
