@@ -1,4 +1,5 @@
 
+import hashlib
 import logging
 import os
 
@@ -11,6 +12,7 @@ from telegram.ext import (
 )
 
 logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 WELCOME = (
     "Bem-vindo à Brasvolt!\n\n"
@@ -36,105 +38,73 @@ MENU = InlineKeyboardMarkup([
         InlineKeyboardButton("📋 Planos", callback_data="planos"),
         InlineKeyboardButton("🤝 Indicar", callback_data="indicar"),
     ],
-    [
-        InlineKeyboardButton("🎧 Atendimento", callback_data="suporte")
-    ],
+    [InlineKeyboardButton("🎧 Atendimento", callback_data="suporte")],
 ])
 
 RESPONSES = {
-    "cadastro": (
-        "📝 CADASTRO\n\n"
-        "O cadastro ainda está em desenvolvimento. "
-        "Não envie CPF ou documentos pelo chat."
-    ),
-    "investir": (
-        "📈 INVESTIR\n\n"
-        "Consulte as informações oficiais, condições, "
-        "taxas e riscos antes de qualquer decisão. "
-        "Este bot não recebe investimentos."
-    ),
-    "meus_investimentos": (
-        "📂 MEUS INVESTIMENTOS\n\n"
-        "A consulta individual ainda não está disponível."
-    ),
-    "rendimentos": (
-        "💹 RENDIMENTOS\n\n"
-        "Não há rendimentos calculados ou creditados "
-        "por este bot."
-    ),
-    "saldo": (
-        "💰 MEU SALDO\n\n"
-        "A consulta de saldo ainda está em desenvolvimento."
-    ),
-    "saque": (
-        "🏦 SAQUE\n\n"
-        "As solicitações de saque ainda não estão habilitadas. "
-        "Não envie dados bancários pelo chat."
-    ),
-    "planos": (
-        "📋 PLANOS\n\n"
-        "As condições e documentos dos planos ainda "
-        "precisam ser publicados e verificados."
-    ),
-    "indicar": (
-        "🤝 INDICAR\n\n"
-        "O programa de indicações ainda não está ativo. "
-        "Nenhuma comissão está disponível neste momento."
-    ),
-    "suporte": (
-        "🎧 ATENDIMENTO\n\n"
-        "Bem-vindo ao atendimento Brasvolt. "
-        "O canal de suporte será divulgado em breve."
-    ),
+    "cadastro": "📝 CADASTRO\n\nO cadastro ainda está em desenvolvimento. Não envie CPF ou documentos pelo chat.",
+    "investir": "📈 INVESTIR\n\nConsulte as informações oficiais, condições, taxas e riscos antes de qualquer decisão. Este bot não recebe investimentos.",
+    "meus_investimentos": "📂 MEUS INVESTIMENTOS\n\nA consulta individual ainda não está disponível.",
+    "rendimentos": "💹 RENDIMENTOS\n\nNão há rendimentos calculados ou creditados por este bot.",
+    "saldo": "💰 MEU SALDO\n\nA consulta de saldo ainda está em desenvolvimento.",
+    "saque": "🏦 SAQUE\n\nAs solicitações de saque ainda não estão habilitadas. Não envie dados bancários pelo chat.",
+    "planos": "📋 PLANOS\n\nAs condições e documentos dos planos ainda precisam ser publicados e verificados.",
+    "indicar": "🤝 INDICAR\n\nO programa de indicações ainda não está ativo. Nenhuma comissão está disponível neste momento.",
+    "suporte": "🎧 ATENDIMENTO\n\nBem-vindo ao atendimento Brasvolt. O canal de suporte será divulgado em breve.",
 }
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.effective_message.reply_text(
-        WELCOME,
-        reply_markup=MENU
-    )
+    await update.effective_message.reply_text(WELCOME, reply_markup=MENU)
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await start(update, context)
 
 
-async def button_handler(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE
-):
+async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
-
-    response = RESPONSES.get(
-        query.data,
-        "Opção não reconhecida."
-    )
-
-    await query.message.reply_text(
-        response,
-        reply_markup=MENU
-    )
+    response = RESPONSES.get(query.data, "Opção não reconhecida.")
+    await query.message.reply_text(response, reply_markup=MENU)
 
 
 def main():
     token = os.getenv("TELEGRAM_BOT_TOKEN")
+    external_url = os.getenv("RENDER_EXTERNAL_URL")
 
     if not token:
-        raise RuntimeError(
-            "Configure a variável TELEGRAM_BOT_TOKEN."
-        )
+        raise RuntimeError("Configure TELEGRAM_BOT_TOKEN.")
+
+    if not external_url:
+        raise RuntimeError("RENDER_EXTERNAL_URL não foi fornecida pelo Render.")
+
+    webhook_path = hashlib.sha256(
+        ("brasvolt-webhook-" + token).encode()
+    ).hexdigest()[:32]
+
+    webhook_secret = hashlib.sha256(
+        ("brasvolt-secret-" + token).encode()
+    ).hexdigest()[:40]
+
+    port = int(os.getenv("PORT", "10000"))
+    webhook_url = f"{external_url.rstrip('/')}/{webhook_path}"
 
     app = Application.builder().token(token).build()
-
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CallbackQueryHandler(button_handler))
 
-    print("Brasvolt Bot iniciado!")
+    logger.info("Iniciando Brasvolt Bot com webhook.")
 
-    app.run_polling()
+    app.run_webhook(
+        listen="0.0.0.0",
+        port=port,
+        url_path=webhook_path,
+        webhook_url=webhook_url,
+        secret_token=webhook_secret,
+        allowed_updates=Update.ALL_TYPES,
+    )
 
 
 if __name__ == "__main__":
