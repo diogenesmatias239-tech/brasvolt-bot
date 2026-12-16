@@ -1,0 +1,304 @@
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#071b35">
+  <title>Brasvolt | Acesso à conta</title>
+  <script src="https://cdn.jsdelivr.net/npm/appwrite@29.0.0"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      padding: 24px;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(145deg, #06172b, #0b3150);
+      color: #fff;
+      font-family: Arial, sans-serif;
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      padding: 30px 24px;
+      border: 1px solid #244968;
+      border-radius: 20px;
+      background: #0b2037;
+      box-shadow: 0 20px 60px #0005;
+    }
+    .logo {
+      text-align: center;
+      color: #39c5e8;
+      font-size: 30px;
+      font-weight: 800;
+      letter-spacing: 2px;
+    }
+    h1 { text-align: center; font-size: 23px; }
+    .sub { text-align: center; color: #b8c9d9; line-height: 1.5; }
+    label { display: block; margin: 16px 0 7px; color: #d9e7f2; }
+    input {
+      width: 100%;
+      padding: 14px;
+      border: 1px solid #35536e;
+      border-radius: 10px;
+      background: #07182a;
+      color: white;
+      font-size: 16px;
+      outline: none;
+    }
+    input:focus { border-color: #39c5e8; }
+    button {
+      width: 100%;
+      padding: 14px;
+      margin-top: 18px;
+      border: 0;
+      border-radius: 10px;
+      background: #12a9d1;
+      color: #041a2a;
+      font-size: 16px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    button.secondary {
+      background: transparent;
+      border: 1px solid #39c5e8;
+      color: #39c5e8;
+    }
+    .switch {
+      margin-top: 20px;
+      text-align: center;
+      color: #b8c9d9;
+    }
+    .switch a { color: #39c5e8; cursor: pointer; }
+    #message {
+      display: none;
+      margin-top: 18px;
+      padding: 12px;
+      border-radius: 9px;
+      line-height: 1.5;
+      background: #142f48;
+      overflow-wrap: anywhere;
+    }
+    .notice {
+      margin-top: 20px;
+      color: #91a8bc;
+      font-size: 12px;
+      line-height: 1.5;
+      text-align: center;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="logo">BRASVOLT</div>
+
+    <section id="formArea">
+      <h1 id="title">Acesse sua conta</h1>
+      <p class="sub" id="subtitle">Entre com seu e-mail e sua senha.</p>
+
+      <form id="accountForm">
+        <div id="nameField" hidden>
+          <label for="name">Nome completo</label>
+          <input id="name" type="text" autocomplete="name">
+        </div>
+
+        <label for="email">E-mail</label>
+        <input id="email" type="email" autocomplete="email" required>
+
+        <label for="password">Senha</label>
+        <input id="password" type="password"
+          autocomplete="current-password" minlength="8" required>
+
+        <button id="submitButton" type="submit">Entrar</button>
+      </form>
+
+      <div class="switch">
+        <span id="switchText">Ainda não tem conta?</span>
+        <a id="switchLink">Cadastre-se</a>
+      </div>
+    </section>
+
+    <section id="verificationArea" hidden>
+      <h1>Confirme seu e-mail</h1>
+      <p class="sub">
+        Enviamos um link de confirmação para seu endereço de e-mail.
+        Confirme sua conta antes de continuar.
+      </p>
+      <button id="resendButton" class="secondary">Reenviar confirmação</button>
+      <button id="logoutButton" class="secondary">Sair</button>
+    </section>
+
+    <section id="verifiedArea" hidden>
+      <h1>E-mail confirmado!</h1>
+      <p class="sub">
+        Sua confirmação foi concluída. Agora você pode entrar
+        com seu e-mail e sua senha.
+      </p>
+      <button id="backButton">Ir para o login</button>
+    </section>
+
+    <div id="message" role="status" aria-live="polite"></div>
+
+    <p class="notice">
+      A Brasvolt nunca solicita sua senha pelo Telegram.
+      Não compartilhe seus dados de acesso.
+    </p>
+  </main>
+
+  <script>
+    const client = new Appwrite.Client()
+      .setEndpoint("https://sfo.cloud.appwrite.io/v1")
+      .setProject("6b22c96000241f154a18");
+
+    const account = new Appwrite.Account(client);
+
+    const $ = (id) => document.getElementById(id);
+
+    let mode = "login";
+    let currentEmail = "";
+
+    function message(text) {
+      $("message").style.display = "block";
+      $("message").textContent = text;
+    }
+
+    function clearMessage() {
+      $("message").style.display = "none";
+      $("message").textContent = "";
+    }
+
+    function showSection(section) {
+      $("formArea").hidden = section !== "form";
+      $("verificationArea").hidden = section !== "verification";
+      $("verifiedArea").hidden = section !== "verified";
+    }
+
+    function setMode(newMode) {
+      mode = newMode;
+      clearMessage();
+
+      const registering = mode === "register";
+      $("title").textContent = registering ? "Criar conta" : "Acesse sua conta";
+      $("subtitle").textContent = registering
+        ? "Preencha seus dados para começar."
+        : "Entre com seu e-mail e sua senha.";
+      $("nameField").hidden = !registering;
+      $("name").required = registering;
+      $("password").autocomplete = registering
+        ? "new-password" : "current-password";
+      $("submitButton").textContent = registering
+        ? "Criar minha conta" : "Entrar";
+      $("switchText").textContent = registering
+        ? "Já tem uma conta?" : "Ainda não tem conta?";
+      $("switchLink").textContent = registering
+        ? "Entrar" : "Cadastre-se";
+    }
+
+    $("switchLink").addEventListener("click", () => {
+      setMode(mode === "login" ? "register" : "login");
+    });
+
+    async function sendVerification() {
+      await account.createVerification({
+        url: window.location.origin + window.location.pathname
+      });
+    }
+
+    $("accountForm").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      clearMessage();
+
+      const email = $("email").value.trim().toLowerCase();
+      const password = $("password").value;
+      const button = $("submitButton");
+
+      button.disabled = true;
+      button.textContent = "Aguarde...";
+
+      try {
+        if (mode === "register") {
+          const name = $("name").value.trim();
+
+          await account.create({
+            userId: Appwrite.ID.unique(),
+            name,
+            email,
+            password
+          });
+
+          await account.createEmailPasswordSession({ email, password });
+          currentEmail = email;
+          await sendVerification();
+
+          showSection("verification");
+          message("Conta criada! Confira sua caixa de entrada e confirme o e-mail.");
+        } else {
+          await account.createEmailPasswordSession({ email, password });
+          const user = await account.get();
+          currentEmail = user.email;
+
+          if (!user.emailVerification) {
+            showSection("verification");
+            message("Seu e-mail ainda não foi confirmado.");
+          } else {
+            message("Login realizado. A próxima etapa será conectar sua conta ao Telegram.");
+          }
+        }
+      } catch (error) {
+        message(error.message || "Não foi possível concluir. Confira os dados e tente novamente.");
+      } finally {
+        button.disabled = false;
+        button.textContent = mode === "register"
+          ? "Criar minha conta" : "Entrar";
+      }
+    });
+
+    $("resendButton").addEventListener("click", async () => {
+      try {
+        await sendVerification();
+        message("Novo e-mail de confirmação enviado.");
+      } catch (error) {
+        message(error.message || "Não foi possível reenviar o e-mail.");
+      }
+    });
+
+    $("logoutButton").addEventListener("click", async () => {
+      try {
+        await account.deleteSession({ sessionId: "current" });
+      } catch (_) {}
+      showSection("form");
+      setMode("login");
+      message("Você saiu da conta.");
+    });
+
+    $("backButton").addEventListener("click", () => {
+      showSection("form");
+      setMode("login");
+      $("password").value = "";
+      message("Agora entre com sua conta confirmada.");
+    });
+
+    async function checkVerificationLink() {
+      const params = new URLSearchParams(window.location.search);
+      const userId = params.get("userId");
+      const secret = params.get("secret");
+
+      if (userId && secret) {
+        showSection("verified");
+        try {
+          await account.updateVerification({ userId, secret });
+          window.history.replaceState({}, document.title, window.location.pathname);
+          message("E-mail confirmado com sucesso!");
+        } catch (error) {
+          message(error.message || "Não foi possível confirmar. O link pode ter expirado.");
+        }
+      }
+    }
+
+    checkVerificationLink();
+  </script>
+</body>
+</html>
